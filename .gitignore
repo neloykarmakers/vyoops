@@ -1,0 +1,38 @@
+# Environment & Secrets
+.env
+.env.*
+*.pem
+*.key
+*.id_rsa
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+venv/
+.venv/
+
+# Database
+*.db
+*.sqlite
+*.sqlite3
+
+# Node / Frontend
+node_modules/
+.next/
+out/
+build/
+dist/
+
+# Tauri & Capacitor builds
+src-tauri/target/
+mobile/android/app/build/
+
+# Logs
+*.log
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
