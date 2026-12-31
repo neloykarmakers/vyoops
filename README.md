@@ -94,18 +94,44 @@ VyoOps/
 
 ---
 
+## 🚀 Quick Start (Development)
+
+Run both Backend and Frontend together with:
+```powershell
+.\start-dev.bat
+```
+*(Or if you prefer PowerShell: `powershell -ExecutionPolicy Bypass -File .\start-dev.ps1`)*
+Or start them individually:
+
+**Backend (FastAPI):**
+```powershell
+cd backend
+$env:PYTHONPATH="."
+.\.venv\Scripts\python.exe -m uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+```
+*Interactive Swagger Documentation available at: [http://localhost:8000/docs](http://localhost:8000/docs)*
+
+**Frontend (Next.js):**
+```powershell
+cd frontend
+npm.cmd run dev
+```
+*Web dashboard available at: [http://localhost:3000](http://localhost:3000)*
+
+---
+
 ## 🗺️ Development Roadmap
 
-- [ ] **Phase 1: Foundation & Vault**
+- [x] **Phase 1: Foundation & Vault**
   - Database schema for Servers, Groups, Credentials, and Projects.
   - AES-256 Vault for private keys and SSH passwords.
-- [ ] **Phase 2: Termius Web Terminal & SFTP**
+- [x] **Phase 2: Termius Web Terminal & SFTP**
   - Bidirectional WebSocket PTY bridge with `xterm.js`.
-  - Remote SFTP file browser with file viewer/editor.
-  - Live system stats polling (CPU, RAM, Disk).
-- [ ] **Phase 3: OneDeploy CI/CD Runner**
-  - Git repository connection and webhook listener.
-  - Docker builder, container inspector, and log stream.
+  - Remote SFTP file browser with built-in code editor.
+  - Live system stats polling (CPU, RAM, Disk, Uptime).
+- [x] **Phase 3: OneDeploy CI/CD Runner (Web Implementation)**
+  - Git repository connection and automated webhook listener.
+  - Docker container builder, runner, and live log stream.
 - [ ] **Phase 4: Packaging to Desktop (.exe) & Mobile (.apk)**
   - Tauri build pipeline for Windows executable.
   - Capacitor integration for Android package.

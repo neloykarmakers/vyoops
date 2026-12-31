@@ -36,3 +36,5 @@ mobile/android/app/build/
 Thumbs.db
 .vscode/
 .idea/
+
+vyoops.db
