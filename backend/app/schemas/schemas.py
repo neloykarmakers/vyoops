@@ -20,6 +20,7 @@ class UserResponse(BaseModel):
     auth_provider: str
     role: str
     created_at: datetime
+    github_connected: bool = False
 
     class Config:
         from_attributes = True
@@ -89,7 +90,7 @@ class DeploymentCreate(BaseModel):
     name: str
     repo_url: str
     branch: str = "main"
-    build_type: str = "dockerfile"
+    build_type: str = "auto"
     dockerfile_path: Optional[str] = "./Dockerfile"
     compose_path: Optional[str] = "./docker-compose.yml"
     container_name: Optional[str] = None

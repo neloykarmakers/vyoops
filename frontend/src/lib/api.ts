@@ -9,6 +9,20 @@ export interface AuthUser {
   auth_provider: string;
   role: string;
   created_at: string;
+  github_connected?: boolean;
+}
+
+export interface GithubRepoItem {
+  full_name: string;
+  clone_url: string;
+  private: boolean;
+  default_branch: string;
+}
+
+function authHeaders(): HeadersInit {
+  if (typeof window === "undefined") return {};
+  const token = localStorage.getItem("vyoops_token");
+  return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
 export interface ServerItem {
@@ -262,6 +276,14 @@ export const api = {
   async getDeploymentLogs(id: number): Promise<DeploymentLog[]> {
     const res = await fetch(`${API_BASE_URL}/api/v1/deployments/${id}/logs`);
     if (!res.ok) throw new Error("Failed to fetch deployment logs");
+    return res.json();
+  },
+
+  async getGithubRepos(): Promise<GithubRepoItem[]> {
+    const res = await fetch(`${API_BASE_URL}/api/v1/auth/github/repos`, {
+      headers: authHeaders(),
+    });
+    if (!res.ok) throw new Error("GitHub repositories are unavailable");
     return res.json();
   },
 };

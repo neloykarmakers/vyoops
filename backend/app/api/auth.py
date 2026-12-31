@@ -1,3 +1,5 @@
+from urllib.parse import urlencode
+
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Header, status
 from fastapi.responses import RedirectResponse
@@ -6,7 +8,14 @@ from typing import Optional
 
 from app.core.config import settings
 from app.core.database import get_db
-from app.core.security import hash_password, verify_password, create_access_token, decode_access_token
+from app.core.security import (
+    hash_password,
+    verify_password,
+    create_access_token,
+    decode_access_token,
+    encrypt_secret,
+    decrypt_secret,
+)
 from app.models.models import User
 from app.schemas.schemas import UserCreate, UserLogin, UserResponse, TokenResponse
 
@@ -72,11 +81,14 @@ def github_login():
             status_code=501,
             detail="GitHub OAuth is not configured. Set GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET in backend .env",
         )
-    url = (
-        f"https://github.com/login/oauth/authorize"
-        f"?client_id={settings.GITHUB_CLIENT_ID}&scope=read:user%20user:email"
+    query = urlencode(
+        {
+            "client_id": settings.GITHUB_CLIENT_ID,
+            "redirect_uri": settings.github_redirect_uri,
+            "scope": "read:user user:email repo",
+        }
     )
-    return RedirectResponse(url)
+    return RedirectResponse(f"https://github.com/login/oauth/authorize?{query}")
 
 
 @router.get("/github/callback")
@@ -92,6 +104,7 @@ async def github_callback(code: str, db: Session = Depends(get_db)):
                 "client_id": settings.GITHUB_CLIENT_ID,
                 "client_secret": settings.GITHUB_CLIENT_SECRET,
                 "code": code,
+                "redirect_uri": settings.github_redirect_uri,
             },
         )
         access_token = token_res.json().get("access_token")
@@ -121,11 +134,45 @@ async def github_callback(code: str, db: Session = Depends(get_db)):
     if not user:
         user = User(name=name, email=email, avatar_url=avatar, auth_provider="github", role="admin")
         db.add(user)
-        db.commit()
-        db.refresh(user)
+
+    user.github_token_encrypted = encrypt_secret(access_token)
+    user.avatar_url = avatar or user.avatar_url
+    db.commit()
+    db.refresh(user)
 
     jwt_token = create_access_token({"sub": str(user.id), "email": user.email})
     return RedirectResponse(f"{settings.FRONTEND_URL}/?token={jwt_token}")
+
+
+@router.get("/github/repos")
+async def github_repos(current_user: User = Depends(get_current_user)):
+    if not current_user.github_token_encrypted:
+        raise HTTPException(status_code=400, detail="Connect GitHub to list repositories")
+
+    token = decrypt_secret(current_user.github_token_encrypted)
+    async with httpx.AsyncClient() as client:
+        res = await client.get(
+            "https://api.github.com/user/repos",
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Accept": "application/vnd.github+json",
+            },
+            params={"per_page": 100, "sort": "updated"},
+        )
+    if res.status_code >= 400:
+        raise HTTPException(status_code=400, detail="GitHub repository list failed. Reconnect GitHub.")
+
+    repos = []
+    for item in res.json():
+        repos.append(
+            {
+                "full_name": item.get("full_name"),
+                "clone_url": item.get("clone_url"),
+                "private": item.get("private", False),
+                "default_branch": item.get("default_branch") or "main",
+            }
+        )
+    return repos
 
 
 @router.get("/google")
@@ -135,13 +182,15 @@ def google_login():
             status_code=501,
             detail="Google OAuth is not configured. Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in backend .env",
         )
-    redirect_uri = "http://localhost:8000/api/v1/auth/google/callback"
-    url = (
-        f"https://accounts.google.com/o/oauth2/v2/auth"
-        f"?client_id={settings.GOOGLE_CLIENT_ID}&redirect_uri={redirect_uri}"
-        f"&response_type=code&scope=openid%20email%20profile"
+    query = urlencode(
+        {
+            "client_id": settings.GOOGLE_CLIENT_ID,
+            "redirect_uri": settings.google_redirect_uri,
+            "response_type": "code",
+            "scope": "openid email profile",
+        }
     )
-    return RedirectResponse(url)
+    return RedirectResponse(f"https://accounts.google.com/o/oauth2/v2/auth?{query}")
 
 
 @router.get("/google/callback")
@@ -149,7 +198,6 @@ async def google_callback(code: str, db: Session = Depends(get_db)):
     if not settings.GOOGLE_CLIENT_ID or not settings.GOOGLE_CLIENT_SECRET:
         raise HTTPException(status_code=501, detail="Google OAuth not configured")
 
-    redirect_uri = "http://localhost:8000/api/v1/auth/google/callback"
     async with httpx.AsyncClient() as client:
         token_res = await client.post(
             "https://oauth2.googleapis.com/token",
@@ -158,7 +206,7 @@ async def google_callback(code: str, db: Session = Depends(get_db)):
                 "client_secret": settings.GOOGLE_CLIENT_SECRET,
                 "code": code,
                 "grant_type": "authorization_code",
-                "redirect_uri": redirect_uri,
+                "redirect_uri": settings.google_redirect_uri,
             },
         )
         access_token = token_res.json().get("access_token")

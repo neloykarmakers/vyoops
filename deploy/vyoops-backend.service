@@ -1,0 +1,19 @@
+[Unit]
+Description=VyoOps FastAPI backend
+After=network.target
+# Keep this independent from any website already bound to port 80.
+
+[Service]
+Type=simple
+User=ubuntu
+Group=ubuntu
+WorkingDirectory=/opt/vyoops/backend
+EnvironmentFile=/opt/vyoops/backend/.env
+Environment=PYTHONPATH=/opt/vyoops/backend
+ExecStart=/opt/vyoops/backend/.venv/bin/python /opt/vyoops/backend/run_server.py
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

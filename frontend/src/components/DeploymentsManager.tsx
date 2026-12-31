@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import { api, DeploymentProject, DeploymentLog, ServerItem, API_BASE_URL } from "@/lib/api";
+import { api, DeploymentProject, DeploymentLog, ServerItem, GithubRepoItem, API_BASE_URL } from "@/lib/api";
 import {
   Rocket,
   GitBranch,
@@ -35,11 +35,12 @@ export default function DeploymentsManager({ servers }: DeploymentsManagerProps)
   const [loadingLogs, setLoadingLogs] = useState(false);
 
   // New project form state
+  const [githubRepos, setGithubRepos] = useState<GithubRepoItem[]>([]);
   const [formData, setFormData] = useState({
     name: "",
     repo_url: "",
     branch: "main",
-    build_type: "dockerfile",
+    build_type: "auto",
     published_port: "",
     server_id: servers[0]?.id || 1,
   });
@@ -58,6 +59,7 @@ export default function DeploymentsManager({ servers }: DeploymentsManagerProps)
 
   useEffect(() => {
     loadDeployments();
+    api.getGithubRepos().then(setGithubRepos).catch(() => setGithubRepos([]));
   }, []);
 
   const handleCreate = async (e: React.FormEvent) => {
@@ -73,7 +75,7 @@ export default function DeploymentsManager({ servers }: DeploymentsManagerProps)
         name: "",
         repo_url: "",
         branch: "main",
-        build_type: "dockerfile",
+        build_type: "auto",
         published_port: "",
         server_id: servers[0]?.id || 1,
       });
@@ -256,6 +258,32 @@ export default function DeploymentsManager({ servers }: DeploymentsManagerProps)
                 />
               </div>
 
+              {githubRepos.length > 0 && (
+                <div>
+                  <label className="text-xs font-medium text-zinc-300 block mb-1">GitHub Repository</label>
+                  <select
+                    value={formData.repo_url}
+                    onChange={(e) => {
+                      const selected = githubRepos.find((repo) => repo.clone_url === e.target.value);
+                      setFormData({
+                        ...formData,
+                        repo_url: e.target.value,
+                        branch: selected?.default_branch || formData.branch,
+                        name: formData.name || selected?.full_name.split("/")[1] || "",
+                      });
+                    }}
+                    className="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2 text-sm text-zinc-200 font-mono text-xs focus:outline-none focus:border-indigo-500"
+                  >
+                    <option value="">Select a repository</option>
+                    {githubRepos.map((repo) => (
+                      <option key={repo.full_name} value={repo.clone_url}>
+                        {repo.full_name}{repo.private ? " (private)" : ""}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
               <div>
                 <label className="text-xs font-medium text-zinc-300 block mb-1">Git Repository Clone URL</label>
                 <input
@@ -302,6 +330,7 @@ export default function DeploymentsManager({ servers }: DeploymentsManagerProps)
                     onChange={(e) => setFormData({ ...formData, build_type: e.target.value })}
                     className="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2 text-sm text-zinc-200 focus:outline-none focus:border-indigo-500"
                   >
+                    <option value="auto">Auto-detect</option>
                     <option value="dockerfile">Dockerfile</option>
                     <option value="docker-compose">docker-compose.yml</option>
                   </select>

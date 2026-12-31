@@ -107,8 +107,18 @@ Or start them individually:
 ```powershell
 cd backend
 $env:PYTHONPATH="."
-.\.venv\Scripts\python.exe -m uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+.\.venv\Scripts\python.exe run_server.py
 ```
+
+Linux/macOS:
+
+```bash
+cd backend
+source ../.venv/bin/activate
+python run_server.py
+```
+
+Use `127.0.0.1` or `0.0.0.0` as the bind host. `127.0.0.0.1` is invalid and makes uvicorn exit with `Name or service not known`.
 *Interactive Swagger Documentation available at: [http://localhost:8000/docs](http://localhost:8000/docs)*
 
 **Frontend (Next.js):**
@@ -119,6 +129,10 @@ npm.cmd run dev
 *Web dashboard available at: [http://localhost:3000](http://localhost:3000)*
 
 ---
+
+## Production on AWS EC2
+
+Keep any existing website on port 80. Run VyoOps on `127.0.0.1:8100` (API), `127.0.0.1:3100` (UI), and optionally nginx `:8088`. Full steps: [docs/guides/AWS_EC2_PRODUCTION.md](docs/guides/AWS_EC2_PRODUCTION.md).
 
 ## 🗺️ Development Roadmap
 

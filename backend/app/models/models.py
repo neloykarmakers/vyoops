@@ -27,9 +27,14 @@ class User(Base):
     email = Column(String(255), unique=True, index=True, nullable=False)
     avatar_url = Column(String(500), nullable=True)
     hashed_password = Column(Text, nullable=True)
+    github_token_encrypted = Column(Text, nullable=True)
     auth_provider = Column(String(50), default="local")  # "github", "google", "local"
     role = Column(String(50), default="admin")
     created_at = Column(DateTime, default=datetime.datetime.utcnow)
+
+    @property
+    def github_connected(self) -> bool:
+        return bool(self.github_token_encrypted)
 
 class Credential(Base):
     __tablename__ = "credentials"

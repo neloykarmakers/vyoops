@@ -98,20 +98,11 @@ def main():
 
     backend_env = os.environ.copy()
     backend_env["PYTHONPATH"] = str(BACKEND_DIR)
+    backend_env["BACKEND_RELOAD"] = "true"
 
     print("\n[VyoOps] Starting Backend (http://localhost:8000/docs)...")
     backend_proc = subprocess.Popen(
-        [
-            str(venv_python),
-            "-m",
-            "uvicorn",
-            "main:app",
-            "--host",
-            "0.0.0.0",
-            "--port",
-            "8000",
-            "--reload",
-        ],
+        [str(venv_python), "run_server.py"],
         cwd=str(BACKEND_DIR),
         env=backend_env,
     )
