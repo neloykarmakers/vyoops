@@ -1,16 +1,20 @@
 import os
 from pathlib import Path
-from pydantic_settings import BaseSettings
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_DB_PATH = (BACKEND_ROOT / "vyoops.db").as_posix()
+ENV_FILE = BACKEND_ROOT / ".env"
 
-
-def _csv_env(name: str, default: list[str]) -> list[str]:
-    raw = os.getenv(name, "").strip()
-    if not raw:
-        return default
-    return [item.strip() for item in raw.split(",") if item.strip()]
+DEFAULT_CORS_ORIGINS = (
+    "http://localhost:3000,"
+    "http://127.0.0.1:3000,"
+    "http://localhost:3100,"
+    "http://127.0.0.1:3100,"
+    "http://localhost:1420,"
+    "tauri://localhost"
+)
 
 
 class Settings(BaseSettings):
@@ -33,37 +37,34 @@ class Settings(BaseSettings):
 
     DATABASE_URL: str = os.getenv("DATABASE_URL", f"sqlite:///{DEFAULT_DB_PATH}")
 
+    CORS_ORIGINS: str = DEFAULT_CORS_ORIGINS
+    GITHUB_REDIRECT_URI: str = ""
+    GOOGLE_REDIRECT_URI: str = ""
+
+    model_config = SettingsConfigDict(
+        env_file=str(ENV_FILE),
+        case_sensitive=True,
+        extra="ignore",
+    )
+
     @property
     def cors_origins(self) -> list[str]:
-        return _csv_env(
-            "CORS_ORIGINS",
-            [
-                "http://localhost:3000",
-                "http://127.0.0.1:3000",
-                "http://localhost:3100",
-                "http://127.0.0.1:3100",
-                "http://localhost:1420",
-                "tauri://localhost",
-            ],
-        )
+        raw = (self.CORS_ORIGINS or "").strip() or DEFAULT_CORS_ORIGINS
+        return [item.strip() for item in raw.split(",") if item.strip()]
 
     @property
     def github_redirect_uri(self) -> str:
-        return os.getenv(
-            "GITHUB_REDIRECT_URI",
-            f"{self.BACKEND_PUBLIC_URL.rstrip('/')}{self.API_V1_STR}/auth/github/callback",
-        )
+        value = (self.GITHUB_REDIRECT_URI or "").strip()
+        if value:
+            return value
+        return f"{self.BACKEND_PUBLIC_URL.rstrip('/')}{self.API_V1_STR}/auth/github/callback"
 
     @property
     def google_redirect_uri(self) -> str:
-        return os.getenv(
-            "GOOGLE_REDIRECT_URI",
-            f"{self.BACKEND_PUBLIC_URL.rstrip('/')}{self.API_V1_STR}/auth/google/callback",
-        )
-
-    class Config:
-        env_file = ".env"
-        case_sensitive = True
+        value = (self.GOOGLE_REDIRECT_URI or "").strip()
+        if value:
+            return value
+        return f"{self.BACKEND_PUBLIC_URL.rstrip('/')}{self.API_V1_STR}/auth/google/callback"
 
 
 settings = Settings()
