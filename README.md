@@ -96,11 +96,24 @@ VyoOps/
 
 ## 🚀 Quick Start (Development)
 
-Run both Backend and Frontend together with:
+Run both Backend and Frontend together in one terminal:
+
+```bash
+python run.py
+```
+
+Windows:
+
 ```powershell
 .\start-dev.bat
 ```
-*(Or if you prefer PowerShell: `powershell -ExecutionPolicy Bypass -File .\start-dev.ps1`)*
+
+Linux/macOS production on a VPS:
+
+```bash
+python3 run.py --prod
+```
+
 Or start them individually:
 
 **Backend (FastAPI):**
@@ -132,7 +145,7 @@ npm.cmd run dev
 
 ## Production on AWS EC2
 
-Keep any existing website on port 80. Run VyoOps on `127.0.0.1:8100` (API), `127.0.0.1:3100` (UI), and optionally nginx `:8088`. Full steps: [docs/guides/AWS_EC2_PRODUCTION.md](docs/guides/AWS_EC2_PRODUCTION.md).
+Keep any existing website on port 80. Run VyoOps on `127.0.0.1:8100` (API), `127.0.0.1:3100` (UI), and optionally nginx `:8088`. Start both VyoOps processes with `python3 run.py --prod`. Full steps: [docs/guides/AWS_EC2_PRODUCTION.md](docs/guides/AWS_EC2_PRODUCTION.md).
 
 ## 🗺️ Development Roadmap
 

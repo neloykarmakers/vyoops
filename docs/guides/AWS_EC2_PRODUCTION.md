@@ -37,6 +37,41 @@ source ../.venv/bin/activate
 python run_server.py
 ```
 
+To start the backend and frontend together in one terminal:
+
+```bash
+cd ~/vyoops
+python3 run.py --prod
+```
+
+## Root cause of `unable to open database file`
+
+SQLite raises this when `DATABASE_URL` points at a file whose parent directory does not exist or is not writable. The production example uses:
+
+```text
+DATABASE_URL=sqlite:////opt/vyoops/data/vyoops.db
+```
+
+A checkout in `~/vyoops` does not create `/opt/vyoops/data`. For that home-directory install, set:
+
+```text
+DATABASE_URL=sqlite:////home/ubuntu/vyoops/backend/vyoops.db
+```
+
+Or create the dedicated directory first:
+
+```bash
+sudo mkdir -p /opt/vyoops/data
+sudo chown ubuntu:ubuntu /opt/vyoops/data
+```
+
+These commands only inspect the current database path:
+
+```bash
+grep '^DATABASE_URL=' ~/vyoops/backend/.env
+ls -ld /opt/vyoops/data ~/vyoops/backend/vyoops.db
+```
+
 ## Safe inspection commands
 
 These commands only read state:
@@ -82,6 +117,8 @@ Set strong `SECRET_KEY` and `VAULT_MASTER_KEY`. Keep:
 BACKEND_HOST=127.0.0.1
 BACKEND_PORT=8100
 DATABASE_URL=sqlite:////opt/vyoops/data/vyoops.db
+# If the checkout stays in ~/vyoops, use:
+# DATABASE_URL=sqlite:////home/ubuntu/vyoops/backend/vyoops.db
 FRONTEND_URL=http://YOUR_EC2_PUBLIC_IP:8088
 BACKEND_PUBLIC_URL=http://YOUR_EC2_PUBLIC_IP:8088
 CORS_ORIGINS=http://YOUR_EC2_PUBLIC_IP:8088,http://YOUR_EC2_PUBLIC_IP:3100
@@ -107,6 +144,13 @@ Then:
 ```bash
 npm install
 npm run build
+```
+
+After the build, start both processes from the repo root:
+
+```bash
+cd ~/vyoops
+python3 run.py --prod
 ```
 
 Install process units:
