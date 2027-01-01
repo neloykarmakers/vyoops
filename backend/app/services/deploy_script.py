@@ -1,25 +1,23 @@
 import re
 import shlex
 
+from app.services.env_template import parse_env_text, render_env_file
+
 
 def _q(value: str | None) -> str:
     return shlex.quote(value or "")
 
 
-def build_deploy_script(project) -> str:
+def _project_paths(project) -> tuple[str, str]:
     project_slug = re.sub(r"[^a-z0-9-]+", "-", project.name.lower()).strip("-") or "app"
     deploy_dir = f"/var/vyoops/apps/{project_slug}"
-    published = project.published_port
-    port_mapping = f"-p {int(published)}:{int(published)}" if published else ""
-    container_name = project.container_name or project_slug
-    build_type = (project.build_type or "auto").strip().lower()
-    dockerfile_path = project.dockerfile_path or "./Dockerfile"
-    compose_path = project.compose_path or "./docker-compose.yml"
-    container_port = int(published) if published else 3000
+    return project_slug, deploy_dir
 
+
+def build_repo_sync_script(project) -> str:
+    _, deploy_dir = _project_paths(project)
     return f"""
 set -e
-echo "[VyoOps Runner] Initializing deployment for {_q(project.name)}..."
 mkdir -p {_q(deploy_dir)}
 cd {_q(deploy_dir)}
 
@@ -32,9 +30,67 @@ else
     git fetch origin "$BRANCH"
     git reset --hard "origin/$BRANCH"
 fi
+"""
 
+
+def build_env_inspect_script(project) -> str:
+    return (
+        build_repo_sync_script(project)
+        + """
+if [ -f .env.example ]; then
+    echo "__VYOOPS_ENV_EXAMPLE_START__"
+    cat .env.example
+    echo "__VYOOPS_ENV_EXAMPLE_END__"
+else
+    echo "__VYOOPS_ENV_EXAMPLE_MISSING__"
+fi
+"""
+    )
+
+
+def extract_env_example(output: str) -> str:
+    start = "__VYOOPS_ENV_EXAMPLE_START__"
+    end = "__VYOOPS_ENV_EXAMPLE_END__"
+    if start not in output or end not in output:
+        return ""
+    return output.split(start, 1)[1].split(end, 1)[0].strip()
+
+
+def build_deploy_script(project) -> str:
+    project_slug, deploy_dir = _project_paths(project)
+    published = project.published_port
+    container_name = project.container_name or project_slug
+    build_type = (project.build_type or "auto").strip().lower()
+    dockerfile_path = project.dockerfile_path or "./Dockerfile"
+    compose_path = project.compose_path or "./docker-compose.yml"
+    env_values = parse_env_text(project.env_vars)
+    try:
+        container_port = int(env_values.get("PORT") or 3000)
+    except ValueError:
+        container_port = 3000
+    host_port = int(published) if published else container_port
+    port_mapping = f"-p {host_port}:{container_port}"
+    env_file_body = render_env_file(env_values)
+    data_dir = f"{deploy_dir}-data"
+    env_write = ""
+    if env_file_body.strip():
+        if "\nVYOOPS_ENV_EOF" in f"\n{env_file_body}":
+            raise ValueError("Environment values contain a reserved marker")
+        env_write = (
+            'echo "[VyoOps Runner] Writing environment file..."\n'
+            "cat > .env <<'VYOOPS_ENV_EOF'\n"
+            f"{env_file_body}"
+            "VYOOPS_ENV_EOF\n"
+            "chmod 600 .env\n"
+        )
+
+    return f"""
+set -e
+echo "[VyoOps Runner] Initializing deployment for {_q(project.name)}..."
+{build_repo_sync_script(project)}
 echo "[VyoOps Runner] Commit: $(git log -1 --pretty=format:'%h - %s (%an)')"
 
+{env_write}
 BUILD_TYPE={_q(build_type)}
 if [ "$BUILD_TYPE" = "auto" ]; then
     if [ -f {_q(compose_path)} ] || [ -f docker-compose.yml ] || [ -f compose.yml ]; then
@@ -90,7 +146,12 @@ if [ "$BUILD_TYPE" = "dockerfile" ]; then
     echo "[VyoOps Runner] Restarting container..."
     docker stop {_q(container_name)} 2>/dev/null || true
     docker rm {_q(container_name)} 2>/dev/null || true
-    docker run -d --name {_q(container_name)} --restart always {port_mapping} {project_slug}:latest
+    mkdir -p {_q(data_dir)}
+    ENV_FILE_ARGS=""
+    if [ -f .env ]; then
+        ENV_FILE_ARGS="--env-file .env"
+    fi
+    docker run -d --name {_q(container_name)} --restart always {port_mapping} -v {_q(data_dir)}:/data $ENV_FILE_ARGS {project_slug}:latest
 elif [ "$BUILD_TYPE" = "docker-compose" ]; then
     echo "[VyoOps Runner] Deploying via docker-compose..."
     COMPOSE_FILE={_q(compose_path)}

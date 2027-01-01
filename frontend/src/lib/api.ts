@@ -88,6 +88,23 @@ export interface DeploymentProject {
   webhook_token: string;
   last_deployed_at?: string | null;
   created_at: string;
+  env_configured?: boolean;
+}
+
+export interface EnvField {
+  key: string;
+  placeholder: string;
+  required: boolean;
+  secret: boolean;
+  filled: boolean;
+  suggested: string;
+}
+
+export interface EnvInspectResult {
+  has_example: boolean;
+  fields: EnvField[];
+  missing: string[];
+  needs_input: boolean;
 }
 
 export interface DeploymentLog {
@@ -265,10 +282,37 @@ export const api = {
     return res.json();
   },
 
+  async inspectDeploymentEnv(id: number): Promise<EnvInspectResult> {
+    const res = await fetch(`${API_BASE_URL}/api/v1/deployments/${id}/env/inspect`, {
+      method: "POST",
+    });
+    if (!res.ok) throw new Error("Failed to inspect environment variables");
+    return res.json();
+  },
+
+  async saveDeploymentEnv(
+    id: number,
+    payload: { env_text?: string; values?: Record<string, string> }
+  ): Promise<EnvInspectResult> {
+    const res = await fetch(`${API_BASE_URL}/api/v1/deployments/${id}/env`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) throw new Error("Failed to save environment variables");
+    return res.json();
+  },
+
   async triggerDeployment(id: number): Promise<{ status: string; exit_code: number; logs: string }> {
     const res = await fetch(`${API_BASE_URL}/api/v1/deployments/${id}/deploy`, {
       method: "POST",
     });
+    if (res.status === 409) {
+      const data = await res.json();
+      const error = new Error("ENV_REQUIRED") as Error & { inspect?: EnvInspectResult };
+      error.inspect = data.inspect;
+      throw error;
+    }
     if (!res.ok) throw new Error("Failed to trigger deployment runner");
     return res.json();
   },

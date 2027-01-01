@@ -111,9 +111,28 @@ class DeploymentResponse(BaseModel):
     webhook_token: str
     last_deployed_at: Optional[datetime]
     created_at: datetime
+    env_configured: bool = False
 
     class Config:
         from_attributes = True
+
+class EnvField(BaseModel):
+    key: str
+    placeholder: str = ""
+    required: bool = False
+    secret: bool = False
+    filled: bool = False
+    suggested: str = ""
+
+class EnvInspectResponse(BaseModel):
+    has_example: bool
+    fields: list[EnvField]
+    missing: list[str]
+    needs_input: bool
+
+class EnvSaveRequest(BaseModel):
+    env_text: Optional[str] = None
+    values: Optional[dict[str, str]] = None
 
 class DeploymentLogResponse(BaseModel):
     id: int

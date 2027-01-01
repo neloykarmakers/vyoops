@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import { api, DeploymentProject, DeploymentLog, ServerItem, GithubRepoItem, API_BASE_URL } from "@/lib/api";
+import { api, DeploymentProject, DeploymentLog, ServerItem, GithubRepoItem, EnvInspectResult, API_BASE_URL } from "@/lib/api";
 import {
   Rocket,
   GitBranch,
@@ -28,6 +28,12 @@ export default function DeploymentsManager({ servers }: DeploymentsManagerProps)
   const [showAddModal, setShowAddModal] = useState(false);
   const [deployingId, setDeployingId] = useState<number | null>(null);
   const [copiedToken, setCopiedToken] = useState<string | null>(null);
+  const [envProject, setEnvProject] = useState<DeploymentProject | null>(null);
+  const [envInspect, setEnvInspect] = useState<EnvInspectResult | null>(null);
+  const [envValues, setEnvValues] = useState<Record<string, string>>({});
+  const [envPaste, setEnvPaste] = useState("");
+  const [savingEnv, setSavingEnv] = useState(false);
+  const [inspectingId, setInspectingId] = useState<number | null>(null);
 
   // Log drawer state
   const [selectedProject, setSelectedProject] = useState<DeploymentProject | null>(null);
@@ -85,15 +91,108 @@ export default function DeploymentsManager({ servers }: DeploymentsManagerProps)
     }
   };
 
+  const openEnvModal = (project: DeploymentProject, inspect: EnvInspectResult) => {
+    const nextValues: Record<string, string> = {};
+    inspect.fields.forEach((field) => {
+      nextValues[field.key] = field.filled && field.secret ? "" : field.suggested || "";
+    });
+    setEnvProject(project);
+    setEnvInspect(inspect);
+    setEnvValues(nextValues);
+    setEnvPaste("");
+  };
+
   const handleDeploy = async (project: DeploymentProject) => {
-    setDeployingId(project.id);
+    setInspectingId(project.id);
     try {
-      const result = await api.triggerDeployment(project.id);
+      const inspect = await api.inspectDeploymentEnv(project.id);
+      if (inspect.needs_input) {
+        openEnvModal(project, inspect);
+        return;
+      }
+      setDeployingId(project.id);
+      await api.triggerDeployment(project.id);
       loadDeployments();
       handleViewLogs(project);
     } catch (err: any) {
+      if (err.message === "ENV_REQUIRED" && err.inspect) {
+        openEnvModal(project, err.inspect);
+        return;
+      }
       alert("Deploy failed: " + err.message);
     } finally {
+      setInspectingId(null);
+      setDeployingId(null);
+    }
+  };
+
+  const applyPastedEnv = () => {
+    if (!envInspect || !envPaste.trim()) return;
+    const parsed: Record<string, string> = {};
+    envPaste.split(/\r?\n/).forEach((rawLine) => {
+      const line = rawLine.trim();
+      if (!line || line.startsWith("#") || !line.includes("=")) return;
+      const index = line.indexOf("=");
+      const key = line.slice(0, index).trim();
+      let value = line.slice(index + 1).trim();
+      if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
+        value = value.slice(1, -1);
+      }
+      if (key) parsed[key] = value;
+    });
+    setEnvValues((current) => ({ ...current, ...parsed }));
+  };
+
+  const handleSaveEnvAndDeploy = async () => {
+    if (!envProject || !envInspect) return;
+    const pasted = { ...envValues };
+    if (envPaste.trim()) {
+      envPaste.split(/\r?\n/).forEach((rawLine) => {
+        const line = rawLine.trim();
+        if (!line || line.startsWith("#") || !line.includes("=")) return;
+        const index = line.indexOf("=");
+        const key = line.slice(0, index).trim();
+        let value = line.slice(index + 1).trim();
+        if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
+          value = value.slice(1, -1);
+        }
+        if (key) pasted[key] = value;
+      });
+    }
+    const missing = envInspect.fields
+      .filter((field) => field.required)
+      .filter((field) => {
+        const value = (pasted[field.key] || "").trim();
+        return !value && !field.filled;
+      })
+      .map((field) => field.key);
+    if (missing.length > 0) {
+      alert("Fill these required values first: " + missing.join(", "));
+      return;
+    }
+
+    setSavingEnv(true);
+    try {
+      const saved = await api.saveDeploymentEnv(envProject.id, {
+        env_text: envPaste,
+        values: pasted,
+      });
+      if (saved.needs_input) {
+        openEnvModal(envProject, saved);
+        alert("Fill these required values first: " + saved.missing.join(", "));
+        return;
+      }
+      const project = envProject;
+      setEnvProject(null);
+      setEnvInspect(null);
+      setDeployingId(project.id);
+      await api.triggerDeployment(project.id);
+      loadDeployments();
+      handleViewLogs(project);
+    } catch (err: any) {
+      alert("Could not save env and deploy: " + err.message);
+    } finally {
+      setSavingEnv(false);
       setDeployingId(null);
     }
   };
@@ -193,7 +292,10 @@ export default function DeploymentsManager({ servers }: DeploymentsManagerProps)
 
                     <div className="flex items-center justify-between text-zinc-500 text-[11px] pt-1">
                       <span>Server: <strong className="text-zinc-300 font-medium">{targetServer?.name || "Server #" + project.server_id}</strong></span>
-                      {project.published_port && <span>Port: <strong className="text-zinc-300 font-mono">:{project.published_port}</strong></span>}
+                      <span>
+                        {project.env_configured ? "Env: saved" : "Env: needed at deploy"}
+                        {project.published_port ? ` · :${project.published_port}` : ""}
+                      </span>
                     </div>
                   </div>
                 </div>
@@ -222,10 +324,10 @@ export default function DeploymentsManager({ servers }: DeploymentsManagerProps)
 
                     <button
                       onClick={() => handleDeploy(project)}
-                      disabled={isDeploying}
+                      disabled={isDeploying || inspectingId === project.id}
                       className="flex items-center gap-1.5 px-3 py-1 bg-indigo-600 hover:bg-indigo-500 text-white rounded text-xs font-medium transition-colors disabled:opacity-50"
                     >
-                      {isDeploying ? (
+                      {isDeploying || inspectingId === project.id ? (
                         <Loader2 className="w-3.5 h-3.5 animate-spin" />
                       ) : (
                         <Play className="w-3.5 h-3.5 fill-current" />
@@ -339,7 +441,7 @@ export default function DeploymentsManager({ servers }: DeploymentsManagerProps)
                   <label className="text-xs font-medium text-zinc-300 block mb-1">Host Port (Optional)</label>
                   <input
                     type="number"
-                    placeholder="e.g. 3000"
+                    placeholder="e.g. 3200"
                     value={formData.published_port}
                     onChange={(e) => setFormData({ ...formData, published_port: e.target.value })}
                     className="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2 text-sm text-zinc-200 font-mono text-xs focus:outline-none focus:border-indigo-500"
@@ -363,6 +465,73 @@ export default function DeploymentsManager({ servers }: DeploymentsManagerProps)
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {envProject && envInspect && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-zinc-900 border border-zinc-700 w-full max-w-2xl rounded-xl shadow-2xl p-6 max-h-[90vh] overflow-y-auto">
+            <h3 className="text-lg font-bold text-white">Add environment values</h3>
+            <p className="text-xs text-zinc-400 mt-1 mb-4">
+              Paste the `.env` values for {envProject.name}, then click Add. VyoOps will save them and continue the deploy.
+            </p>
+
+            <label className="text-xs font-medium text-zinc-300 block mb-1">Paste full .env</label>
+            <textarea
+              value={envPaste}
+              onChange={(e) => setEnvPaste(e.target.value)}
+              onBlur={applyPastedEnv}
+              placeholder={"AUTH_SECRET=...\nAPP_URL=https://vyosec.com\nSMTP_HOST=..."}
+              className="w-full min-h-[110px] bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2 text-xs text-zinc-200 font-mono focus:outline-none focus:border-indigo-500"
+            />
+            <button
+              type="button"
+              onClick={applyPastedEnv}
+              className="mt-2 mb-4 px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs"
+            >
+              Fill fields from paste
+            </button>
+
+            <div className="space-y-3">
+              {envInspect.fields.map((field) => (
+                <div key={field.key}>
+                  <label className="text-xs font-medium text-zinc-300 block mb-1">
+                    {field.key}
+                    {field.required ? " *" : ""}
+                    {field.filled ? " (saved)" : ""}
+                  </label>
+                  <input
+                    type={field.secret ? "password" : "text"}
+                    value={envValues[field.key] || ""}
+                    placeholder={field.filled && field.secret ? "Leave blank to keep saved value" : field.placeholder}
+                    onChange={(e) => setEnvValues({ ...envValues, [field.key]: e.target.value })}
+                    className="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2 text-sm text-zinc-200 font-mono text-xs focus:outline-none focus:border-indigo-500"
+                  />
+                </div>
+              ))}
+            </div>
+
+            <div className="flex justify-end gap-2 pt-4 mt-4 border-t border-zinc-800">
+              <button
+                type="button"
+                onClick={() => {
+                  setEnvProject(null);
+                  setEnvInspect(null);
+                }}
+                className="px-4 py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-xs font-medium"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveEnvAndDeploy}
+                disabled={savingEnv}
+                className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium shadow-lg disabled:opacity-50"
+              >
+                {savingEnv ? "Saving..." : "Add"}
+              </button>
+            </div>
           </div>
         </div>
       )}
