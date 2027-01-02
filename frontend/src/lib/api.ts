@@ -66,6 +66,67 @@ export interface SystemStats {
   storage_breakdown?: StorageItem[];
 }
 
+export interface MonitorApp {
+  name: string;
+  image: string;
+  status: string;
+  ports: string;
+  state: string;
+  cpu: string;
+  memory: string;
+  net_io: string;
+}
+
+export interface MonitorRequest {
+  ip: string;
+  time: string;
+  method: string;
+  path: string;
+  status: number;
+  size: string;
+}
+
+export interface ServerMonitor {
+  server_id: number;
+  server_name: string;
+  host: string;
+  cpu_percent: number;
+  memory_used_mb: number;
+  memory_total_mb: number;
+  memory_percent: number;
+  disk_used_gb: number;
+  disk_total_gb: number;
+  disk_percent: number;
+  load_1: number;
+  load_5: number;
+  load_15: number;
+  uptime: string;
+  apps: MonitorApp[];
+  listeners: string[];
+  connections: string[];
+  connection_summary: string;
+  rx_bytes: number;
+  tx_bytes: number;
+  requests: MonitorRequest[];
+  requests_last_minute: number;
+  unique_clients: number;
+  status_counts: Record<string, number>;
+  ssh_sessions: number;
+  collected_at: string;
+}
+
+export interface DeployLiveEvent {
+  type: "step" | "log" | "needs_env" | "done";
+  id?: string;
+  status?: string;
+  message?: string;
+  line?: string;
+  step?: string;
+  inspect?: EnvInspectResult;
+  logs?: string;
+  exit_code?: number;
+}
+
 export interface FileItem {
   name: string;
   path: string;
@@ -203,6 +264,15 @@ export const api = {
     return res.json();
   },
 
+  async getServerMonitor(id: number): Promise<ServerMonitor> {
+    const res = await fetch(`${API_BASE_URL}/api/v1/servers/${id}/monitor`);
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || "Failed to fetch live monitoring");
+    }
+    return res.json();
+  },
+
   // Vault
   async getCredentials(): Promise<CredentialItem[]> {
     const res = await fetch(`${API_BASE_URL}/api/v1/vault/credentials`);
@@ -267,7 +337,9 @@ export const api = {
 
   // Deployments
   async getDeployments(): Promise<DeploymentProject[]> {
-    const res = await fetch(`${API_BASE_URL}/api/v1/deployments/`);
+    const res = await fetch(`${API_BASE_URL}/api/v1/deployments/`, {
+      headers: authHeaders(),
+    });
     if (!res.ok) throw new Error("Failed to fetch deployments");
     return res.json();
   },
@@ -275,7 +347,7 @@ export const api = {
   async createDeployment(data: any): Promise<DeploymentProject> {
     const res = await fetch(`${API_BASE_URL}/api/v1/deployments/`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...authHeaders() },
       body: JSON.stringify(data),
     });
     if (!res.ok) throw new Error("Failed to create deployment");
@@ -285,6 +357,7 @@ export const api = {
   async inspectDeploymentEnv(id: number): Promise<EnvInspectResult> {
     const res = await fetch(`${API_BASE_URL}/api/v1/deployments/${id}/env/inspect`, {
       method: "POST",
+      headers: authHeaders(),
     });
     if (!res.ok) throw new Error("Failed to inspect environment variables");
     return res.json();
@@ -296,7 +369,7 @@ export const api = {
   ): Promise<EnvInspectResult> {
     const res = await fetch(`${API_BASE_URL}/api/v1/deployments/${id}/env`, {
       method: "PUT",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...authHeaders() },
       body: JSON.stringify(payload),
     });
     if (!res.ok) throw new Error("Failed to save environment variables");
@@ -306,6 +379,7 @@ export const api = {
   async triggerDeployment(id: number): Promise<{ status: string; exit_code: number; logs: string }> {
     const res = await fetch(`${API_BASE_URL}/api/v1/deployments/${id}/deploy`, {
       method: "POST",
+      headers: authHeaders(),
     });
     if (res.status === 409) {
       const data = await res.json();
@@ -317,8 +391,36 @@ export const api = {
     return res.json();
   },
 
+  async startLiveDeployment(
+    id: number,
+    onEvent: (event: DeployLiveEvent) => void
+  ): Promise<void> {
+    const res = await fetch(`${API_BASE_URL}/api/v1/deployments/${id}/deploy/live`, {
+      method: "POST",
+      headers: authHeaders(),
+    });
+    if (!res.ok || !res.body) throw new Error("Failed to start live deployment");
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const chunks = buffer.split("\n\n");
+      buffer = chunks.pop() || "";
+      for (const chunk of chunks) {
+        const line = chunk.split("\n").find((item) => item.startsWith("data: "));
+        if (!line) continue;
+        onEvent(JSON.parse(line.slice(6)) as DeployLiveEvent);
+      }
+    }
+  },
+
   async getDeploymentLogs(id: number): Promise<DeploymentLog[]> {
-    const res = await fetch(`${API_BASE_URL}/api/v1/deployments/${id}/logs`);
+    const res = await fetch(`${API_BASE_URL}/api/v1/deployments/${id}/logs`, {
+      headers: authHeaders(),
+    });
     if (!res.ok) throw new Error("Failed to fetch deployment logs");
     return res.json();
   },

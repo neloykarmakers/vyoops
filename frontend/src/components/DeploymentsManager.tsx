@@ -1,25 +1,65 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
-import { api, DeploymentProject, DeploymentLog, ServerItem, GithubRepoItem, EnvInspectResult, API_BASE_URL } from "@/lib/api";
+import React, { useMemo, useState, useEffect } from "react";
+import { motion, AnimatePresence } from "framer-motion";
+import { api, DeploymentProject, DeploymentLog, ServerItem, GithubRepoItem, EnvInspectResult, API_BASE_URL, DeployLiveEvent } from "@/lib/api";
 import {
   Rocket,
   GitBranch,
   Play,
   Copy,
   Check,
-  FileCode,
   CheckCircle2,
   XCircle,
-  Clock,
   Plus,
   Loader2,
   Terminal,
-  ExternalLink
+  Circle,
 } from "lucide-react";
 
 interface DeploymentsManagerProps {
   servers: ServerItem[];
+}
+
+type StepStatus = "pending" | "running" | "success" | "error" | "waiting";
+
+interface PipelineStep {
+  id: string;
+  title: string;
+  status: StepStatus;
+  message: string;
+}
+
+const STEP_DEFS: Array<{ id: string; title: string }> = [
+  { id: "inspect", title: "Inspect repository" },
+  { id: "env", title: "Environment values" },
+  { id: "connect", title: "Connect to server" },
+  { id: "clone", title: "Clone repository" },
+  { id: "configure", title: "Write configuration" },
+  { id: "detect", title: "Detect build" },
+  { id: "build", title: "Build image" },
+  { id: "start", title: "Start application" },
+  { id: "verify", title: "Verify health" },
+];
+
+function emptySteps(): PipelineStep[] {
+  return STEP_DEFS.map((step) => ({ ...step, status: "pending", message: "Waiting" }));
+}
+
+function parseEnvText(text: string): Record<string, string> {
+  const parsed: Record<string, string> = {};
+  text.split(/\r?\n/).forEach((rawLine) => {
+    const line = rawLine.trim();
+    if (!line || line.startsWith("#") || !line.includes("=")) return;
+    const index = line.indexOf("=");
+    const key = line.slice(0, index).trim();
+    let value = line.slice(index + 1).trim();
+    if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
+      value = value.slice(1, -1);
+    }
+    if (key) parsed[key] = value;
+  });
+  return parsed;
 }
 
 export default function DeploymentsManager({ servers }: DeploymentsManagerProps) {
@@ -28,19 +68,20 @@ export default function DeploymentsManager({ servers }: DeploymentsManagerProps)
   const [showAddModal, setShowAddModal] = useState(false);
   const [deployingId, setDeployingId] = useState<number | null>(null);
   const [copiedToken, setCopiedToken] = useState<string | null>(null);
-  const [envProject, setEnvProject] = useState<DeploymentProject | null>(null);
+  const [pipelineProject, setPipelineProject] = useState<DeploymentProject | null>(null);
+  const [steps, setSteps] = useState<PipelineStep[]>(emptySteps());
+  const [liveLine, setLiveLine] = useState("Ready to deploy");
+  const [pipelineError, setPipelineError] = useState<string | null>(null);
   const [envInspect, setEnvInspect] = useState<EnvInspectResult | null>(null);
   const [envValues, setEnvValues] = useState<Record<string, string>>({});
   const [envPaste, setEnvPaste] = useState("");
   const [savingEnv, setSavingEnv] = useState(false);
-  const [inspectingId, setInspectingId] = useState<number | null>(null);
+  const [pipelineDone, setPipelineDone] = useState(false);
 
-  // Log drawer state
   const [selectedProject, setSelectedProject] = useState<DeploymentProject | null>(null);
   const [logs, setLogs] = useState<DeploymentLog[]>([]);
   const [loadingLogs, setLoadingLogs] = useState(false);
 
-  // New project form state
   const [githubRepos, setGithubRepos] = useState<GithubRepoItem[]>([]);
   const [formData, setFormData] = useState({
     name: "",
@@ -68,6 +109,62 @@ export default function DeploymentsManager({ servers }: DeploymentsManagerProps)
     api.getGithubRepos().then(setGithubRepos).catch(() => setGithubRepos([]));
   }, []);
 
+  const updateStep = (id: string, status: StepStatus, message: string) => {
+    setSteps((current) =>
+      current.map((step) => (step.id === id ? { ...step, status, message } : step))
+    );
+    setLiveLine(message);
+  };
+
+  const openEnvForm = (inspect: EnvInspectResult) => {
+    const nextValues: Record<string, string> = {};
+    [...inspect.fields]
+      .sort((a, b) => Number(b.required) - Number(a.required))
+      .forEach((field) => {
+        nextValues[field.key] = field.filled && field.secret ? "" : field.suggested || "";
+      });
+    setEnvInspect(inspect);
+    setEnvValues(nextValues);
+    setEnvPaste("");
+    updateStep("env", "waiting", "Enter the required values, then submit to continue");
+  };
+
+  const applyLiveEvent = (event: DeployLiveEvent) => {
+    if (event.type === "step" && event.id) {
+      const status = (event.status || "running") as StepStatus;
+      updateStep(event.id, status, event.message || event.id);
+      if (status === "error") setPipelineError(event.message || "This step failed");
+    } else if (event.type === "log" && event.line) {
+      setLiveLine(event.line);
+    } else if (event.type === "needs_env" && event.inspect) {
+      openEnvForm(event.inspect);
+    } else if (event.type === "done") {
+      setPipelineDone(true);
+      if (event.status === "success") {
+        setLiveLine("Deployment finished successfully");
+      } else {
+        setPipelineError(event.logs?.split("\n").filter(Boolean).slice(-1)[0] || "Deployment failed");
+      }
+    }
+  };
+
+  const runLiveDeploy = async (project: DeploymentProject) => {
+    setDeployingId(project.id);
+    setPipelineDone(false);
+    setPipelineError(null);
+    setEnvInspect(null);
+    try {
+      await api.startLiveDeployment(project.id, applyLiveEvent);
+      await loadDeployments();
+    } catch (err: any) {
+      setPipelineError(err.message || "Deploy failed");
+      setLiveLine(err.message || "Deploy failed");
+      setPipelineDone(true);
+    } finally {
+      setDeployingId(null);
+    }
+  };
+
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
@@ -91,74 +188,36 @@ export default function DeploymentsManager({ servers }: DeploymentsManagerProps)
     }
   };
 
-  const openEnvModal = (project: DeploymentProject, inspect: EnvInspectResult) => {
-    const nextValues: Record<string, string> = {};
-    inspect.fields.forEach((field) => {
-      nextValues[field.key] = field.filled && field.secret ? "" : field.suggested || "";
-    });
-    setEnvProject(project);
-    setEnvInspect(inspect);
-    setEnvValues(nextValues);
-    setEnvPaste("");
-  };
-
   const handleDeploy = async (project: DeploymentProject) => {
-    setInspectingId(project.id);
+    setPipelineProject(project);
+    setSteps(
+      emptySteps().map((step) =>
+        step.id === "inspect" ? { ...step, status: "running", message: "Reading repository and environment" } : step
+      )
+    );
+    setLiveLine("Reading repository and environment");
+    setPipelineError(null);
+    setPipelineDone(false);
+    setEnvInspect(null);
     try {
       const inspect = await api.inspectDeploymentEnv(project.id);
+      updateStep("inspect", "success", "Repository environment inspected");
       if (inspect.needs_input) {
-        openEnvModal(project, inspect);
+        openEnvForm(inspect);
         return;
       }
-      setDeployingId(project.id);
-      await api.triggerDeployment(project.id);
-      loadDeployments();
-      handleViewLogs(project);
+      updateStep("env", "success", "Saved environment values are ready");
+      await runLiveDeploy(project);
     } catch (err: any) {
-      if (err.message === "ENV_REQUIRED" && err.inspect) {
-        openEnvModal(project, err.inspect);
-        return;
-      }
-      alert("Deploy failed: " + err.message);
-    } finally {
-      setInspectingId(null);
-      setDeployingId(null);
+      updateStep("inspect", "error", err.message || "Could not inspect repository");
+      setPipelineError(err.message || "Could not inspect repository");
+      setPipelineDone(true);
     }
-  };
-
-  const applyPastedEnv = () => {
-    if (!envInspect || !envPaste.trim()) return;
-    const parsed: Record<string, string> = {};
-    envPaste.split(/\r?\n/).forEach((rawLine) => {
-      const line = rawLine.trim();
-      if (!line || line.startsWith("#") || !line.includes("=")) return;
-      const index = line.indexOf("=");
-      const key = line.slice(0, index).trim();
-      let value = line.slice(index + 1).trim();
-      if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
-        value = value.slice(1, -1);
-      }
-      if (key) parsed[key] = value;
-    });
-    setEnvValues((current) => ({ ...current, ...parsed }));
   };
 
   const handleSaveEnvAndDeploy = async () => {
-    if (!envProject || !envInspect) return;
-    const pasted = { ...envValues };
-    if (envPaste.trim()) {
-      envPaste.split(/\r?\n/).forEach((rawLine) => {
-        const line = rawLine.trim();
-        if (!line || line.startsWith("#") || !line.includes("=")) return;
-        const index = line.indexOf("=");
-        const key = line.slice(0, index).trim();
-        let value = line.slice(index + 1).trim();
-        if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
-          value = value.slice(1, -1);
-        }
-        if (key) pasted[key] = value;
-      });
-    }
+    if (!pipelineProject || !envInspect) return;
+    const pasted = { ...envValues, ...parseEnvText(envPaste) };
     const missing = envInspect.fields
       .filter((field) => field.required)
       .filter((field) => {
@@ -167,33 +226,29 @@ export default function DeploymentsManager({ servers }: DeploymentsManagerProps)
       })
       .map((field) => field.key);
     if (missing.length > 0) {
-      alert("Fill these required values first: " + missing.join(", "));
+      setPipelineError("Fill these required values first: " + missing.join(", "));
       return;
     }
 
     setSavingEnv(true);
     try {
-      const saved = await api.saveDeploymentEnv(envProject.id, {
+      const saved = await api.saveDeploymentEnv(pipelineProject.id, {
         env_text: envPaste,
         values: pasted,
       });
       if (saved.needs_input) {
-        openEnvModal(envProject, saved);
-        alert("Fill these required values first: " + saved.missing.join(", "));
+        openEnvForm(saved);
+        setPipelineError("Fill these required values first: " + saved.missing.join(", "));
         return;
       }
-      const project = envProject;
-      setEnvProject(null);
       setEnvInspect(null);
-      setDeployingId(project.id);
-      await api.triggerDeployment(project.id);
-      loadDeployments();
-      handleViewLogs(project);
+      updateStep("env", "success", "Environment values saved");
+      await runLiveDeploy(pipelineProject);
     } catch (err: any) {
-      alert("Could not save env and deploy: " + err.message);
+      updateStep("env", "error", err.message || "Could not save environment values");
+      setPipelineError(err.message || "Could not save environment values");
     } finally {
       setSavingEnv(false);
-      setDeployingId(null);
     }
   };
 
@@ -217,16 +272,20 @@ export default function DeploymentsManager({ servers }: DeploymentsManagerProps)
     setTimeout(() => setCopiedToken(null), 2000);
   };
 
+  const activeStep = useMemo(
+    () => steps.find((step) => step.status === "running" || step.status === "waiting" || step.status === "error") || steps[steps.length - 1],
+    [steps]
+  );
+
   return (
     <div className="space-y-6">
-      {/* Header bar */}
       <div className="flex items-center justify-between">
         <div>
           <h2 className="text-xl font-bold text-white flex items-center gap-2">
             <Rocket className="w-5 h-5 text-indigo-400" /> OneDeploy CI/CD Runner
           </h2>
           <p className="text-xs text-zinc-400 mt-1">
-            Automate Git commits to Docker containers with automatic rebuilds & zero-downtime redeploys.
+            Deploy shows each step live. If a value is missing, the pipeline pauses for input and then continues.
           </p>
         </div>
         <button
@@ -237,7 +296,6 @@ export default function DeploymentsManager({ servers }: DeploymentsManagerProps)
         </button>
       </div>
 
-      {/* Grid of Projects */}
       {loading ? (
         <div className="py-12 flex justify-center text-zinc-500">
           <Loader2 className="w-6 h-6 animate-spin text-indigo-400" />
@@ -324,14 +382,10 @@ export default function DeploymentsManager({ servers }: DeploymentsManagerProps)
 
                     <button
                       onClick={() => handleDeploy(project)}
-                      disabled={isDeploying || inspectingId === project.id}
+                      disabled={isDeploying}
                       className="flex items-center gap-1.5 px-3 py-1 bg-indigo-600 hover:bg-indigo-500 text-white rounded text-xs font-medium transition-colors disabled:opacity-50"
                     >
-                      {isDeploying || inspectingId === project.id ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      ) : (
-                        <Play className="w-3.5 h-3.5 fill-current" />
-                      )}
+                      {isDeploying ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5 fill-current" />}
                       Deploy
                     </button>
                   </div>
@@ -342,7 +396,6 @@ export default function DeploymentsManager({ servers }: DeploymentsManagerProps)
         </div>
       )}
 
-      {/* Add App Modal */}
       {showAddModal && (
         <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-zinc-900 border border-zinc-700 w-full max-w-lg rounded-xl shadow-2xl p-6">
@@ -450,17 +503,10 @@ export default function DeploymentsManager({ servers }: DeploymentsManagerProps)
               </div>
 
               <div className="flex justify-end gap-2 pt-4 border-t border-zinc-800">
-                <button
-                  type="button"
-                  onClick={() => setShowAddModal(false)}
-                  className="px-4 py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-xs font-medium"
-                >
+                <button type="button" onClick={() => setShowAddModal(false)} className="px-4 py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-xs font-medium">
                   Cancel
                 </button>
-                <button
-                  type="submit"
-                  className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium shadow-lg"
-                >
+                <button type="submit" className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium shadow-lg">
                   Save & Setup Runner
                 </button>
               </div>
@@ -469,86 +515,136 @@ export default function DeploymentsManager({ servers }: DeploymentsManagerProps)
         </div>
       )}
 
-      {envProject && envInspect && (
-        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-zinc-900 border border-zinc-700 w-full max-w-2xl rounded-xl shadow-2xl p-6 max-h-[90vh] overflow-y-auto">
-            <h3 className="text-lg font-bold text-white">Add environment values</h3>
-            <p className="text-xs text-zinc-400 mt-1 mb-4">
-              Paste the `.env` values for {envProject.name}, then click Add. VyoOps will save them and continue the deploy.
-            </p>
-
-            <label className="text-xs font-medium text-zinc-300 block mb-1">Paste full .env</label>
-            <textarea
-              value={envPaste}
-              onChange={(e) => setEnvPaste(e.target.value)}
-              onBlur={applyPastedEnv}
-              placeholder={"AUTH_SECRET=...\nAPP_URL=https://vyosec.com\nSMTP_HOST=..."}
-              className="w-full min-h-[110px] bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2 text-xs text-zinc-200 font-mono focus:outline-none focus:border-indigo-500"
-            />
-            <button
-              type="button"
-              onClick={applyPastedEnv}
-              className="mt-2 mb-4 px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs"
+      <AnimatePresence>
+        {pipelineProject && (
+          <motion.div
+            className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+          >
+            <motion.div
+              initial={{ opacity: 0, y: 16, scale: 0.98 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 12 }}
+              className="bg-zinc-900 border border-zinc-700 w-full max-w-3xl rounded-2xl shadow-2xl p-6 max-h-[92vh] overflow-y-auto"
             >
-              Fill fields from paste
-            </button>
-
-            <div className="space-y-3">
-              {envInspect.fields.map((field) => (
-                <div key={field.key}>
-                  <label className="text-xs font-medium text-zinc-300 block mb-1">
-                    {field.key}
-                    {field.required ? " *" : ""}
-                    {field.filled ? " (saved)" : ""}
-                  </label>
-                  <input
-                    type={field.secret ? "password" : "text"}
-                    value={envValues[field.key] || ""}
-                    placeholder={field.filled && field.secret ? "Leave blank to keep saved value" : field.placeholder}
-                    onChange={(e) => setEnvValues({ ...envValues, [field.key]: e.target.value })}
-                    className="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2 text-sm text-zinc-200 font-mono text-xs focus:outline-none focus:border-indigo-500"
-                  />
+              <div className="flex items-start justify-between gap-4 mb-4">
+                <div>
+                  <h3 className="text-lg font-bold text-white">{pipelineProject.name} deploy pipeline</h3>
+                  <p className="text-xs text-zinc-400 mt-1">Each step finishes before the next one starts.</p>
                 </div>
-              ))}
-            </div>
+                <button
+                  onClick={() => {
+                    if (deployingId || savingEnv) return;
+                    setPipelineProject(null);
+                  }}
+                  className="px-2.5 py-1 rounded bg-zinc-800 text-zinc-300 hover:text-white text-xs"
+                >
+                  Close
+                </button>
+              </div>
 
-            <div className="flex justify-end gap-2 pt-4 mt-4 border-t border-zinc-800">
-              <button
-                type="button"
-                onClick={() => {
-                  setEnvProject(null);
-                  setEnvInspect(null);
-                }}
-                className="px-4 py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-xs font-medium"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={handleSaveEnvAndDeploy}
-                disabled={savingEnv}
-                className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium shadow-lg disabled:opacity-50"
-              >
-                {savingEnv ? "Saving..." : "Add"}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+              <div className="mb-4 glass-card rounded-xl px-3 py-2.5 flex items-center gap-3 overflow-hidden">
+                <span className={`h-2.5 w-2.5 rounded-full ${pipelineError ? "bg-red-400" : pipelineDone ? "bg-emerald-400" : "bg-cyan-400 animate-pulse"}`} />
+                <motion.div key={liveLine} initial={{ opacity: 0, x: 8 }} animate={{ opacity: 1, x: 0 }} className="text-xs font-mono text-cyan-100 truncate">
+                  {activeStep?.title}: {liveLine}
+                </motion.div>
+              </div>
 
-      {/* Build Logs Drawer */}
+              <div className="space-y-2">
+                {steps.map((step, index) => (
+                  <motion.div
+                    key={step.id}
+                    initial={{ opacity: 0, y: 8 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ delay: index * 0.03 }}
+                    className={`flex items-start gap-3 rounded-xl border px-3 py-2.5 ${
+                      step.status === "error"
+                        ? "border-red-500/40 bg-red-500/10"
+                        : step.status === "success"
+                        ? "border-emerald-500/30 bg-emerald-500/5"
+                        : step.status === "running" || step.status === "waiting"
+                        ? "border-cyan-500/40 bg-cyan-500/10"
+                        : "border-zinc-800 bg-zinc-950/40"
+                    }`}
+                  >
+                    <div className="mt-0.5">
+                      {step.status === "success" ? (
+                        <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                      ) : step.status === "error" ? (
+                        <XCircle className="w-4 h-4 text-red-400" />
+                      ) : step.status === "running" || step.status === "waiting" ? (
+                        <Loader2 className="w-4 h-4 text-cyan-300 animate-spin" />
+                      ) : (
+                        <Circle className="w-4 h-4 text-zinc-600" />
+                      )}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="text-sm text-zinc-100 font-medium">{step.title}</div>
+                      <div className={`text-[11px] mt-0.5 ${step.status === "error" ? "text-red-300" : "text-zinc-400"}`}>{step.message}</div>
+                    </div>
+                  </motion.div>
+                ))}
+              </div>
+
+              {pipelineError && (
+                <div className="mt-4 p-3 rounded-xl border border-red-500/30 bg-red-500/10 text-xs text-red-200">
+                  {pipelineError}
+                </div>
+              )}
+
+              {envInspect && (
+                <div className="mt-5 pt-4 border-t border-zinc-800 space-y-3">
+                  <h4 className="text-sm font-semibold text-white">Required values</h4>
+                  <textarea
+                    value={envPaste}
+                    onChange={(e) => setEnvPaste(e.target.value)}
+                    placeholder={"AUTH_SECRET=...\nAPP_URL=https://vyosec.com\nSMTP_HOST=..."}
+                    className="w-full min-h-[90px] bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2 text-xs text-zinc-200 font-mono"
+                  />
+                  {[...envInspect.fields]
+                    .sort((a, b) => Number(b.required) - Number(a.required))
+                    .map((field) => (
+                    <div key={field.key}>
+                      <label className="text-xs font-medium text-zinc-300 block mb-1">
+                        {field.key}
+                        {field.required ? " *" : ""}
+                      </label>
+                      <input
+                        type={field.secret ? "password" : "text"}
+                        value={envValues[field.key] || ""}
+                        placeholder={field.filled && field.secret ? "Leave blank to keep saved value" : field.placeholder}
+                        onChange={(e) => setEnvValues({ ...envValues, [field.key]: e.target.value })}
+                        className="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2 text-xs text-zinc-200 font-mono"
+                      />
+                    </div>
+                  ))}
+                  <div className="flex justify-end">
+                    <button
+                      onClick={handleSaveEnvAndDeploy}
+                      disabled={savingEnv}
+                      className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium disabled:opacity-50"
+                    >
+                      {savingEnv ? "Saving..." : "Submit and continue"}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       {selectedProject && (
         <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-end">
-          <div className="bg-zinc-900 border-l border-zinc-800 w-full max-w-2xl h-full flex flex-col p-6 shadow-2xl animate-in slide-in-from-right duration-200">
+          <div className="bg-zinc-900 border-l border-zinc-800 w-full max-w-2xl h-full flex flex-col p-6 shadow-2xl">
             <div className="flex items-center justify-between pb-4 border-b border-zinc-800">
               <div>
                 <h3 className="font-bold text-white text-base">{selectedProject.name} — Build History</h3>
                 <p className="text-xs text-zinc-400">Streamed container build output & execution logs</p>
               </div>
-              <button
-                onClick={() => setSelectedProject(null)}
-                className="px-2.5 py-1 rounded bg-zinc-800 text-zinc-300 hover:text-white text-xs"
-              >
+              <button onClick={() => setSelectedProject(null)} className="px-2.5 py-1 rounded bg-zinc-800 text-zinc-300 hover:text-white text-xs">
                 Close
               </button>
             </div>
@@ -565,19 +661,12 @@ export default function DeploymentsManager({ servers }: DeploymentsManagerProps)
                   <div key={log.id} className="bg-zinc-950 border border-zinc-800/80 rounded-xl p-4">
                     <div className="flex items-center justify-between mb-2 text-xs">
                       <div className="flex items-center gap-2">
-                        {log.status === "success" ? (
-                          <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                        ) : (
-                          <XCircle className="w-4 h-4 text-red-400" />
-                        )}
+                        {log.status === "success" ? <CheckCircle2 className="w-4 h-4 text-emerald-400" /> : <XCircle className="w-4 h-4 text-red-400" />}
                         <span className="font-semibold text-zinc-200 uppercase">{log.status}</span>
                         <span className="text-zinc-500">• {log.triggered_by} trigger</span>
                       </div>
-                      <span className="text-zinc-500 text-[11px] font-mono">
-                        {new Date(log.created_at).toLocaleString()}
-                      </span>
+                      <span className="text-zinc-500 text-[11px] font-mono">{new Date(log.created_at).toLocaleString()}</span>
                     </div>
-
                     <pre className="bg-[#0d1117] text-zinc-300 p-3 rounded-lg font-mono text-[11px] overflow-x-auto whitespace-pre-wrap max-h-60 border border-zinc-800/50">
                       {log.logs}
                     </pre>

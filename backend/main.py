@@ -25,6 +25,7 @@ def _ensure_schema() -> None:
     statements = [
         "ALTER TABLE credentials ADD COLUMN revoked_at DATETIME",
         "ALTER TABLE users ADD COLUMN github_token_encrypted TEXT",
+        "ALTER TABLE deployment_projects ADD COLUMN github_token_encrypted TEXT",
     ]
     with engine.connect() as conn:
         for sql in statements:

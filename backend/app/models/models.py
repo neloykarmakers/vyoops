@@ -82,6 +82,7 @@ class DeploymentProject(Base):
     container_name = Column(String(100), nullable=True)
     published_port = Column(Integer, nullable=True)
     env_vars = Column(Text, nullable=True)  # JSON or KEY=VALUE lines
+    github_token_encrypted = Column(Text, nullable=True)
     server_id = Column(Integer, ForeignKey("servers.id", ondelete="CASCADE"), nullable=False)
     status = Column(String(50), default=ProjectStatus.IDLE.value)
     webhook_token = Column(String(64), unique=True, index=True, nullable=False)

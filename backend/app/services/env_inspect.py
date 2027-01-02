@@ -19,17 +19,28 @@ GITHUB_RE = re.compile(
 )
 
 
-async def fetch_github_env_example(repo_url: str, branch: str) -> str:
+async def fetch_github_env_example(repo_url: str, branch: str, github_token: str | None = None) -> str:
     match = GITHUB_RE.search((repo_url or "").strip())
     if not match:
         return ""
     owner = match.group("owner")
     repo = match.group("repo")
     ref = (branch or "main").strip() or "main"
-    url = f"https://raw.githubusercontent.com/{owner}/{repo}/{ref}/.env.example"
+    headers = {
+        "Accept": "application/vnd.github.raw",
+        "User-Agent": "VyoOps",
+    }
+    raw_url = f"https://raw.githubusercontent.com/{owner}/{repo}/{ref}/.env.example"
+    api_url = f"https://api.github.com/repos/{owner}/{repo}/contents/.env.example?ref={ref}"
     try:
         async with httpx.AsyncClient(timeout=12.0, follow_redirects=True) as client:
-            response = await client.get(url)
+            if github_token:
+                authed = dict(headers)
+                authed["Authorization"] = f"Bearer {github_token}"
+                response = await client.get(api_url, headers=authed)
+                if response.status_code == 200:
+                    return response.text
+            response = await client.get(raw_url, headers={"User-Agent": "VyoOps"})
             if response.status_code == 200:
                 return response.text
     except httpx.HTTPError:

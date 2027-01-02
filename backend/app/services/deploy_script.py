@@ -14,15 +14,34 @@ def _project_paths(project) -> tuple[str, str]:
     return project_slug, deploy_dir
 
 
-def build_repo_sync_script(project) -> str:
+def _step(step_id: str, status: str, message: str) -> str:
+    safe_message = (message or "").replace("|", "/").replace("\n", " ")
+    return f'echo "[VYOOPS_STEP] {step_id}|{status}|{safe_message}"\n'
+
+
+def _git_auth_setup(github_token: str | None) -> str:
+    lines = ["export GIT_TERMINAL_PROMPT=0"]
+    if github_token:
+        header = "AUTHORIZATION: bearer " + github_token
+        lines.extend(
+            [
+                "export GIT_CONFIG_COUNT=1",
+                "export GIT_CONFIG_KEY_0=http.https://github.com/.extraheader",
+                f"export GIT_CONFIG_VALUE_0={_q(header)}",
+            ]
+        )
+    return "\n".join(lines) + "\n"
+
+
+def build_repo_sync_script(project, github_token: str | None = None) -> str:
     _, deploy_dir = _project_paths(project)
     return f"""
 set -e
-mkdir -p {_q(deploy_dir)}
+{_git_auth_setup(github_token)}mkdir -p {_q(deploy_dir)}
 cd {_q(deploy_dir)}
 
 BRANCH={_q(project.branch or "main")}
-if [ ! -d ".git" ]; then
+{_step("clone", "running", "Syncing repository from GitHub")}if [ ! -d ".git" ]; then
     echo "[VyoOps Runner] Cloning repository..."
     git clone -b "$BRANCH" {_q(project.repo_url)} .
 else
@@ -30,12 +49,13 @@ else
     git fetch origin "$BRANCH"
     git reset --hard "origin/$BRANCH"
 fi
-"""
+unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0
+{_step("clone", "success", "Repository is ready")}"""
 
 
-def build_env_inspect_script(project) -> str:
+def build_env_inspect_script(project, github_token: str | None = None) -> str:
     return (
-        build_repo_sync_script(project)
+        build_repo_sync_script(project, github_token)
         + """
 if [ -f .env.example ]; then
     echo "__VYOOPS_ENV_EXAMPLE_START__"
@@ -56,7 +76,7 @@ def extract_env_example(output: str) -> str:
     return output.split(start, 1)[1].split(end, 1)[0].strip()
 
 
-def build_deploy_script(project) -> str:
+def build_deploy_script(project, github_token: str | None = None) -> str:
     project_slug, deploy_dir = _project_paths(project)
     published = project.published_port
     container_name = project.container_name or project_slug
@@ -77,21 +97,26 @@ def build_deploy_script(project) -> str:
         if "\nVYOOPS_ENV_EOF" in f"\n{env_file_body}":
             raise ValueError("Environment values contain a reserved marker")
         env_write = (
-            'echo "[VyoOps Runner] Writing environment file..."\n'
+            _step("configure", "running", "Writing environment file")
+            + 'echo "[VyoOps Runner] Writing environment file..."\n'
             "cat > .env <<'VYOOPS_ENV_EOF'\n"
             f"{env_file_body}"
             "VYOOPS_ENV_EOF\n"
             "chmod 600 .env\n"
+            + _step("configure", "success", "Environment file saved")
         )
+    else:
+        env_write = _step("configure", "success", "No extra environment file needed")
 
     return f"""
 set -e
+trap 'echo "[VYOOPS_STEP] error|error|Command failed on the server"' ERR
 echo "[VyoOps Runner] Initializing deployment for {_q(project.name)}..."
-{build_repo_sync_script(project)}
+{_step("connect", "success", "Connected to the target server")}{build_repo_sync_script(project, github_token)}
 echo "[VyoOps Runner] Commit: $(git log -1 --pretty=format:'%h - %s (%an)')"
 
 {env_write}
-BUILD_TYPE={_q(build_type)}
+{_step("detect", "running", "Detecting build strategy")}BUILD_TYPE={_q(build_type)}
 if [ "$BUILD_TYPE" = "auto" ]; then
     if [ -f {_q(compose_path)} ] || [ -f docker-compose.yml ] || [ -f compose.yml ]; then
         BUILD_TYPE="docker-compose"
@@ -103,11 +128,12 @@ if [ "$BUILD_TYPE" = "auto" ]; then
         BUILD_TYPE="python"
     else
         echo "[VyoOps Runner] Could not detect Dockerfile, Compose, Node, or Python project files."
+        echo "[VYOOPS_STEP] detect|error|Could not detect a Dockerfile, Compose, Node, or Python project"
         exit 1
     fi
     echo "[VyoOps Runner] Detected build strategy: $BUILD_TYPE"
 fi
-
+{_step("detect", "success", "Build strategy selected")}
 if [ "$BUILD_TYPE" = "nodejs" ] && [ ! -f Dockerfile ]; then
     echo "[VyoOps Runner] Generating Dockerfile for Node.js..."
     cat > Dockerfile <<'EOF'
@@ -140,10 +166,10 @@ EOF
     BUILD_TYPE="dockerfile"
 fi
 
-if [ "$BUILD_TYPE" = "dockerfile" ]; then
+{_step("build", "running", "Building application image")}if [ "$BUILD_TYPE" = "dockerfile" ]; then
     echo "[VyoOps Runner] Building Docker image {project_slug}:latest..."
     docker build -f {_q(dockerfile_path)} -t {project_slug}:latest .
-    echo "[VyoOps Runner] Restarting container..."
+    {_step("build", "success", "Image build finished")}{_step("start", "running", "Starting container")}    echo "[VyoOps Runner] Restarting container..."
     docker stop {_q(container_name)} 2>/dev/null || true
     docker rm {_q(container_name)} 2>/dev/null || true
     mkdir -p {_q(data_dir)}
@@ -161,10 +187,33 @@ elif [ "$BUILD_TYPE" = "docker-compose" ]; then
     fi
     docker compose -f "$COMPOSE_FILE" pull || true
     docker compose -f "$COMPOSE_FILE" up -d --build --remove-orphans
-else
+    {_step("build", "success", "Compose build finished")}{_step("start", "running", "Starting compose services")}else
     echo "[VyoOps Runner] Unsupported build type: $BUILD_TYPE"
+    echo "[VYOOPS_STEP] detect|error|Unsupported build type"
     exit 1
 fi
-
+{_step("start", "success", "Application process started")}
+{_step("verify", "running", "Checking that the app is responding")}
+HEALTH_OK=0
+for i in 1 2 3 4 5 6 7 8; do
+    if command -v curl >/dev/null 2>&1 && curl -fsS --max-time 3 "http://127.0.0.1:{host_port}/" >/dev/null 2>&1; then
+        HEALTH_OK=1
+        break
+    fi
+    if docker ps --format '{{{{.Names}}}}' | grep -qx {_q(container_name)}; then
+        HEALTH_OK=1
+    fi
+    if docker ps --format '{{{{.Ports}}}}' | grep -q ":{host_port}->"; then
+        HEALTH_OK=1
+    fi
+    sleep 2
+done
+if [ "$HEALTH_OK" != "1" ]; then
+    echo "[VYOOPS_STEP] verify|error|Container did not stay running after start"
+    docker ps -a --filter name={_q(container_name)} || true
+    docker logs --tail 40 {_q(container_name)} || true
+    exit 1
+fi
+{_step("verify", "success", "Application is running")}
 echo "[VyoOps Runner] Deployment finished successfully!"
 """

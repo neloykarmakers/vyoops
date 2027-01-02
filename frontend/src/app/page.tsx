@@ -7,6 +7,7 @@ import Terminal from "@/components/Terminal";
 import FileManager from "@/components/FileManager";
 import ServerMetrics from "@/components/ServerMetrics";
 import DeploymentsManager from "@/components/DeploymentsManager";
+import MonitoringDashboard from "@/components/MonitoringDashboard";
 import AddServerModal from "@/components/AddServerModal";
 import VaultModal from "@/components/VaultModal";
 import AuthScreen from "@/components/AuthScreen";
@@ -37,6 +38,9 @@ import {
   Edit3,
   ArrowLeft,
   Loader2,
+  ChevronLeft,
+  ChevronRight,
+  PanelLeft,
 } from "lucide-react";
 
 type NavTab =
@@ -67,6 +71,8 @@ export default function VyoOpsHome() {
   const [editingServer, setEditingServer] = useState<ServerItem | null>(null);
   const [isVaultOpen, setIsVaultOpen] = useState(false);
   const [testingServerId, setTestingServerId] = useState<number | null>(null);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [sidebarLocked, setSidebarLocked] = useState(false);
 
   useEffect(() => {
     const initAuth = async () => {
@@ -118,6 +124,19 @@ export default function VyoOpsHome() {
   useEffect(() => {
     if (user) loadData();
   }, [user]);
+
+  useEffect(() => {
+    const applySidebar = () => {
+      if (window.innerWidth < 1024) {
+        setSidebarCollapsed(true);
+        return;
+      }
+      if (!sidebarLocked) setSidebarCollapsed(false);
+    };
+    applySidebar();
+    window.addEventListener("resize", applySidebar);
+    return () => window.removeEventListener("resize", applySidebar);
+  }, [sidebarLocked]);
 
   const handleLogout = () => {
     localStorage.removeItem("vyoops_token");
@@ -172,11 +191,16 @@ export default function VyoOpsHome() {
   const onlineCount = servers.filter((s) => s.status === "online").length;
 
   const navItemClass = (tab: NavTab) =>
-    `w-full flex items-center gap-3 px-3 py-2 rounded-xl text-xs font-medium transition-all ${
+    `w-full flex items-center ${sidebarCollapsed ? "justify-center px-2" : "gap-3 px-3"} py-2 rounded-xl text-xs font-medium transition-all ${
       activeTab === tab
         ? "bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 shadow-[0_0_14px_rgba(6,182,212,0.12)]"
         : "text-zinc-400 hover:text-zinc-100 hover:bg-white/5 border border-transparent"
     }`;
+
+  const toggleSidebar = () => {
+    setSidebarCollapsed((current) => !current);
+    setSidebarLocked(true);
+  };
 
   return (
     <div className="flex h-screen bg-[#05070c] text-zinc-100 font-sans overflow-hidden relative">
@@ -185,128 +209,148 @@ export default function VyoOpsHome() {
       <div className="fixed bottom-0 right-0 w-96 h-96 bg-violet-600/5 rounded-full blur-[130px] pointer-events-none" />
 
       {/* Enterprise Sidebar (Reference 1 Hierarchy + Reference 2 Glass) */}
-      <aside className="w-64 glass-panel border-r border-white/10 flex flex-col justify-between shrink-0 z-10">
+      <aside className={`${sidebarCollapsed ? "w-[76px]" : "w-64"} glass-panel border-r border-white/10 flex flex-col justify-between shrink-0 z-10 transition-all duration-300`}>
         <div className="overflow-y-auto">
           {/* Brand Logo */}
-          <div className="p-5 border-b border-white/10 flex items-center justify-between">
+          <div className={`border-b border-white/10 flex items-center ${sidebarCollapsed ? "justify-center p-4" : "justify-between p-5"}`}>
             <div className="flex items-center gap-2.5">
               <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-cyan-500 to-indigo-600 flex items-center justify-center shadow-lg shadow-cyan-500/25">
                 <Shield className="w-4 h-4 text-white" />
               </div>
-              <div>
-                <h1 className="font-bold text-sm tracking-tight text-white flex items-center gap-1.5">
-                  VyoOps <span className="text-[10px] px-1.5 py-0.5 rounded bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 font-mono">HUB</span>
-                </h1>
-                <p className="text-[10px] text-zinc-500 uppercase tracking-widest font-mono">Enterprise</p>
-              </div>
+              {!sidebarCollapsed && (
+                <div>
+                  <h1 className="font-bold text-sm tracking-tight text-white flex items-center gap-1.5">
+                    VyoOps <span className="text-[10px] px-1.5 py-0.5 rounded bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 font-mono">HUB</span>
+                  </h1>
+                  <p className="text-[10px] text-zinc-500 uppercase tracking-widest font-mono">Enterprise</p>
+                </div>
+              )}
             </div>
           </div>
 
           <nav className="p-3 space-y-5">
-            {/* PLATFORM */}
             <div>
-              <div className="px-3 mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
-                PLATFORM
-              </div>
+              {!sidebarCollapsed && (
+                <div className="px-3 mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+                  PLATFORM
+                </div>
+              )}
               <div className="space-y-0.5">
-                <button onClick={() => setActiveTab("overview")} className={navItemClass("overview")}>
+                <button title="Overview" onClick={() => setActiveTab("overview")} className={navItemClass("overview")}>
                   <LayoutGrid className="w-4 h-4" />
-                  <span>Overview</span>
+                  {!sidebarCollapsed && <span>Overview</span>}
                 </button>
-                <button onClick={() => setActiveTab("projects")} className={navItemClass("projects")}>
+                <button title="Projects" onClick={() => setActiveTab("projects")} className={navItemClass("projects")}>
                   <FolderKanban className="w-4 h-4" />
-                  <span>Projects</span>
+                  {!sidebarCollapsed && <span>Projects</span>}
                 </button>
-                <button onClick={() => setActiveTab("servers")} className={navItemClass("servers")}>
+                <button title="Servers" onClick={() => setActiveTab("servers")} className={navItemClass("servers")}>
                   <Server className="w-4 h-4" />
-                  <span>Servers</span>
-                  <span className="ml-auto text-[10px] font-mono px-1.5 py-0.5 rounded bg-white/5 text-zinc-400">
-                    {servers.length}
-                  </span>
+                  {!sidebarCollapsed && <span>Servers</span>}
+                  {!sidebarCollapsed && (
+                    <span className="ml-auto text-[10px] font-mono px-1.5 py-0.5 rounded bg-white/5 text-zinc-400">
+                      {servers.length}
+                    </span>
+                  )}
                 </button>
-                <button onClick={() => setActiveTab("deployments")} className={navItemClass("deployments")}>
+                <button title="Deployments" onClick={() => setActiveTab("deployments")} className={navItemClass("deployments")}>
                   <Rocket className="w-4 h-4" />
-                  <span>Deployments</span>
+                  {!sidebarCollapsed && <span>Deployments</span>}
                 </button>
-                <button onClick={() => setActiveTab("domains")} className={navItemClass("domains")}>
+                <button title="Domains" onClick={() => setActiveTab("domains")} className={navItemClass("domains")}>
                   <Globe className="w-4 h-4" />
-                  <span>Domains</span>
+                  {!sidebarCollapsed && <span>Domains</span>}
                 </button>
-                <button onClick={() => setActiveTab("monitoring")} className={navItemClass("monitoring")}>
+                <button title="Monitoring" onClick={() => setActiveTab("monitoring")} className={navItemClass("monitoring")}>
                   <Activity className="w-4 h-4" />
-                  <span>Monitoring</span>
+                  {!sidebarCollapsed && <span>Monitoring</span>}
                 </button>
               </div>
             </div>
 
-            {/* CONFIGURATION */}
             <div>
-              <div className="px-3 mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
-                CONFIGURATION
-              </div>
+              {!sidebarCollapsed && (
+                <div className="px-3 mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+                  CONFIGURATION
+                </div>
+              )}
               <div className="space-y-0.5">
-                <button onClick={() => setActiveTab("git")} className={navItemClass("git")}>
+                <button title="Git Integrations" onClick={() => setActiveTab("git")} className={navItemClass("git")}>
                   <GitBranch className="w-4 h-4" />
-                  <span>Git Integrations</span>
+                  {!sidebarCollapsed && <span>Git Integrations</span>}
                 </button>
-                <button onClick={() => setActiveTab("registries")} className={navItemClass("registries")}>
+                <button title="Registries" onClick={() => setActiveTab("registries")} className={navItemClass("registries")}>
                   <Package className="w-4 h-4" />
-                  <span>Registries</span>
-                  <span className="ml-auto text-[9px] font-mono px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-400 border border-zinc-700">
-                    SOON
-                  </span>
+                  {!sidebarCollapsed && <span>Registries</span>}
+                  {!sidebarCollapsed && (
+                    <span className="ml-auto text-[9px] font-mono px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-400 border border-zinc-700">
+                      SOON
+                    </span>
+                  )}
                 </button>
-                <button onClick={() => setActiveTab("settings")} className={navItemClass("settings")}>
+                <button title="Settings" onClick={() => setActiveTab("settings")} className={navItemClass("settings")}>
                   <Settings className="w-4 h-4" />
-                  <span>Settings</span>
+                  {!sidebarCollapsed && <span>Settings</span>}
                 </button>
               </div>
             </div>
 
-            {/* HELP */}
             <div>
-              <div className="px-3 mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
-                HELP
-              </div>
+              {!sidebarCollapsed && (
+                <div className="px-3 mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+                  HELP
+                </div>
+              )}
               <div className="space-y-0.5">
-                <button onClick={() => setActiveTab("docs")} className={navItemClass("docs")}>
+                <button title="Docs" onClick={() => setActiveTab("docs")} className={navItemClass("docs")}>
                   <BookOpen className="w-4 h-4" />
-                  <span>Docs</span>
+                  {!sidebarCollapsed && <span>Docs</span>}
                 </button>
               </div>
             </div>
           </nav>
         </div>
 
-        {/* Bottom Vault & User Identity Card (Reference 1) */}
         <div className="p-3 border-t border-white/10 space-y-2.5">
           <button
             onClick={() => setIsVaultOpen(true)}
-            className="w-full flex items-center justify-between px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-zinc-300 text-xs transition-colors"
+            title="AES-256 Vault"
+            className={`w-full flex items-center ${sidebarCollapsed ? "justify-center px-2" : "justify-between px-3"} py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-zinc-300 text-xs transition-colors`}
           >
             <div className="flex items-center gap-2">
               <Lock className="w-3.5 h-3.5 text-amber-400" />
-              <span>AES-256 Vault</span>
+              {!sidebarCollapsed && <span>AES-256 Vault</span>}
             </div>
-            <span className="text-[10px] font-mono text-zinc-400">{credentials.length}</span>
+            {!sidebarCollapsed && <span className="text-[10px] font-mono text-zinc-400">{credentials.length}</span>}
           </button>
 
           <div className="pt-2 border-t border-white/10">
-            <div className="flex items-center gap-2.5 px-2 py-1.5">
+            <div className={`flex items-center ${sidebarCollapsed ? "justify-center" : "gap-2.5 px-2"} py-1.5`}>
               <div className="w-8 h-8 rounded-full bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 flex items-center justify-center font-bold text-xs shrink-0">
                 {user.name.charAt(0).toUpperCase()}
               </div>
-              <div className="min-w-0">
-                <div className="text-xs font-semibold text-zinc-100 truncate">{user.name}</div>
-                <div className="text-[11px] text-zinc-400 truncate">{user.email}</div>
-              </div>
+              {!sidebarCollapsed && (
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-zinc-100 truncate">{user.name}</div>
+                  <div className="text-[11px] text-zinc-400 truncate">{user.email}</div>
+                </div>
+              )}
             </div>
             <button
               onClick={handleLogout}
+              title="Log out"
               className="w-full mt-1.5 flex items-center justify-center gap-2 py-1.5 rounded-lg text-xs text-zinc-400 hover:text-red-300 hover:bg-red-500/10 transition-colors"
             >
               <LogOut className="w-3.5 h-3.5" />
-              <span>Log out</span>
+              {!sidebarCollapsed && <span>Log out</span>}
+            </button>
+            <button
+              onClick={toggleSidebar}
+              title={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+              className="w-full mt-2 flex items-center justify-center gap-2 py-2 rounded-lg text-xs text-zinc-400 hover:text-cyan-200 hover:bg-white/5 border border-white/10 transition-colors"
+            >
+              {sidebarCollapsed ? <ChevronRight className="w-4 h-4" /> : <ChevronLeft className="w-4 h-4" />}
+              {!sidebarCollapsed && <span>Collapse</span>}
             </button>
           </div>
         </div>
@@ -317,6 +361,13 @@ export default function VyoOpsHome() {
         {/* Top Header */}
         <header className="h-14 glass-panel border-b border-white/10 px-6 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-4">
+            <button
+              onClick={toggleSidebar}
+              title={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+              className="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-zinc-400 hover:text-zinc-200 transition-colors lg:hidden"
+            >
+              <PanelLeft className="w-4 h-4" />
+            </button>
             {(activeTab === "terminal" || activeTab === "files") && (
               <button
                 onClick={() => setActiveTab("servers")}
@@ -601,7 +652,19 @@ export default function VyoOpsHome() {
               </motion.div>
             )}
 
-            {["domains", "monitoring", "git", "registries", "settings", "docs"].includes(activeTab) && (
+            {activeTab === "monitoring" && (
+              <motion.div
+                key="monitoring-view"
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -8 }}
+                transition={{ duration: 0.2 }}
+              >
+                <MonitoringDashboard servers={servers} />
+              </motion.div>
+            )}
+
+            {["domains", "git", "registries", "settings", "docs"].includes(activeTab) && (
               <motion.div
                 key="placeholder-view"
                 initial={{ opacity: 0, y: 8 }}

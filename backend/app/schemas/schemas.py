@@ -176,3 +176,52 @@ class SystemStats(BaseModel):
     uptime: str
     os_version: str
     storage_breakdown: List[StorageItem] = []
+
+
+class MonitorApp(BaseModel):
+    name: str
+    image: str
+    status: str
+    ports: str
+    state: str = "running"
+    cpu: str = ""
+    memory: str = ""
+    net_io: str = ""
+
+
+class MonitorRequest(BaseModel):
+    ip: str
+    time: str
+    method: str
+    path: str
+    status: int
+    size: str = ""
+
+
+class ServerMonitorResponse(BaseModel):
+    server_id: int
+    server_name: str
+    host: str
+    cpu_percent: float
+    memory_used_mb: float
+    memory_total_mb: float
+    memory_percent: float
+    disk_used_gb: float
+    disk_total_gb: float
+    disk_percent: float
+    load_1: float
+    load_5: float
+    load_15: float
+    uptime: str
+    apps: list[MonitorApp] = []
+    listeners: list[str] = []
+    connections: list[str] = []
+    connection_summary: str = ""
+    rx_bytes: int = 0
+    tx_bytes: int = 0
+    requests: list[MonitorRequest] = []
+    requests_last_minute: int = 0
+    unique_clients: int = 0
+    status_counts: dict[str, int] = {}
+    ssh_sessions: int = 0
+    collected_at: str

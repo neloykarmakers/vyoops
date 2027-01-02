@@ -5,8 +5,9 @@ from typing import List
 
 from app.core.database import get_db
 from app.models.models import Server, Credential, ServerStatus
-from app.schemas.schemas import ServerCreate, ServerUpdate, ServerResponse, SystemStats
+from app.schemas.schemas import ServerCreate, ServerUpdate, ServerResponse, SystemStats, ServerMonitorResponse
 from app.services.ssh_service import SSHManager
+from app.services.monitor_service import collect_server_monitor
 from app.core.security import encrypt_secret
 
 router = APIRouter(prefix="/servers", tags=["Servers"])
@@ -145,3 +146,24 @@ async def get_server_stats(server_id: int, db: Session = Depends(get_db)):
         server.status = ServerStatus.OFFLINE.value
         db.commit()
         raise HTTPException(status_code=500, detail=f"Failed to fetch stats: {str(e)}")
+
+@router.get("/{server_id}/monitor", response_model=ServerMonitorResponse)
+async def get_server_monitor(server_id: int, db: Session = Depends(get_db)):
+    server = db.query(Server).filter(Server.id == server_id).first()
+    if not server:
+        raise HTTPException(status_code=404, detail="Server not found")
+
+    credential = db.query(Credential).filter(Credential.id == server.credential_id).first() if server.credential_id else None
+    try:
+        payload = await collect_server_monitor(server, credential)
+        server.status = ServerStatus.ONLINE.value
+        server.last_checked_at = datetime.utcnow()
+        db.commit()
+        return payload
+    except Exception as e:
+        server.status = ServerStatus.OFFLINE.value
+        db.commit()
+        message = str(e)
+        if "Decryption failed" in message:
+            message = "Saved SSH credentials could not be decrypted. Check VAULT_MASTER_KEY and the stored server credential."
+        raise HTTPException(status_code=500, detail=f"Failed to fetch live monitoring: {message}")

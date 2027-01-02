@@ -52,6 +52,26 @@ class SSHManager:
             return 1, "", str(e)
 
     @classmethod
+    async def run_command_stream(cls, server: Server, credential: Optional[Credential], command: str):
+        """Yields live SSH output as (kind, payload) tuples, then ('exit', code)."""
+        options = cls._get_ssh_client_options(server, credential)
+        try:
+            async with asyncssh.connect(**options, connect_timeout=10) as conn:
+                process = await conn.create_process(command, stderr=asyncssh.STDOUT)
+                while True:
+                    line = await process.stdout.readline()
+                    if not line:
+                        break
+                    if isinstance(line, bytes):
+                        line = line.decode("utf-8", errors="replace")
+                    yield "line", line.rstrip("\n")
+                await process.wait()
+                yield "exit", process.exit_status if process.exit_status is not None else 1
+        except Exception as e:
+            yield "line", str(e)
+            yield "exit", 1
+
+    @classmethod
     async def get_system_stats(cls, server: Server, credential: Optional[Credential]) -> SystemStats:
         """Collects live CPU, Memory, Disk, and Uptime stats via SSH."""
         options = cls._get_ssh_client_options(server, credential)
